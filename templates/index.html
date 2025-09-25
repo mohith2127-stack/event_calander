@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <title>Autonomous Personal Calendar — Works Offline / Online</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    :root{
+      --accent: #3498db;
+      --muted: #7f8c8d;
+      --bg: #f7fbff;
+      --card: #ffffff;
+      --danger: #e74c3c;
+    }
+    body { font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, Arial; margin:0; padding:16px; background:linear-gradient(180deg,#f3f8ff, #ffffff 40%); color:#222; }
+    header { display:flex; align-items:center; gap:12px; margin-bottom:14px; }
+    h1 { margin:0; font-size:20px; color:var(--accent); }
+    .wrap { max-width:1100px; margin:0 auto; }
+
+    /* Top form */
+    .top {
+      display:flex;
+      gap:12px;
+      flex-wrap:wrap;
+      align-items:center;
+      margin-bottom:12px;
+    }
+    .top input, .top select, .top button, .top textarea {
+      padding:8px 10px;
+      border:1px solid #d7dbe0;
+      border-radius:6px;
+      background:var(--card);
+      font-size:14px;
+    }
+    .top .grow { flex:1 1 220px; min-width:160px; }
+    .top button { background:var(--accent); color:white; border:none; cursor:pointer; }
+    .top button.secondary { background:#eee; color:#333; }
+
+    /* calendar header */
+    .calendar-header {
+      display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:8px;
+    }
+    .month-controls { display:flex; gap:8px; align-items:center; }
+    .month-controls button { padding:8px 10px; border-radius:6px; background:white; border:1px solid #ddd; cursor:pointer; }
+    .month-label { font-weight:600; font-size:18px; }
+
+    /* calendar grid */
+    .weekday-row { display:grid; grid-template-columns: repeat(7,1fr); gap:6px; margin-bottom:4px; }
+    .weekday { text-align:center; font-size:13px; color:var(--muted); padding:6px 4px; }
+
+    .calendar { display:grid; grid-template-columns: repeat(7,1fr); gap:6px; }
+    .day {
+      background:var(--card);
+      min-height:84px;
+      border-radius:8px;
+      padding:8px;
+      border:1px solid #e6ecf1;
+      position:relative;
+      overflow:hidden;
+      display:flex;
+      flex-direction:column;
+      justify-content:flex-start;
+    }
+    .day.empty { background:transparent; border:none; }
+    .day .date-num { font-size:13px; color:#333; text-align:right; }
+    .day.today { outline:3px solid rgba(52,152,219,0.12); box-shadow:0 2px 8px rgba(52,152,219,0.06) inset; }
+    .events-preview { margin-top:6px; display:flex; flex-direction:column; gap:4px; }
+    .ev-preview { font-size:12px; padding:4px 6px; border-radius:6px; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; max-width:100%; }
+    .ev-dot { width:8px; height:8px; border-radius:999px; position:absolute; left:8px; bottom:8px; background:var(--accent); }
+
+    /* layout */
+    .grid-2 { display:grid; grid-template-columns: 1fr 340px; gap:14px; align-items:start; }
+    .panel { background:var(--card); padding:12px; border-radius:10px; border:1px solid #e8eef5; }
+
+    /* event list */
+    .event-item { display:flex; gap:8px; align-items:center; justify-content:space-between; padding:8px; border-radius:8px; border:1px solid #f1f5f8; background:#fbfdff; margin-bottom:8px; }
+    .meta { color:var(--muted); font-size:13px; }
+    .actions button { margin-left:6px; padding:6px 8px; font-size:13px; border-radius:6px; cursor:pointer; border:1px solid #ddd; background:white; }
+
+    /* modal */
+    .modal-backdrop { position:fixed; inset:0; background:rgba(0,0,0,0.35); display:flex; align-items:center; justify-content:center; z-index:60; }
+    .modal { width:100%; max-width:560px; background:white; border-radius:10px; padding:16px; box-shadow:0 8px 30px rgba(0,0,0,0.12); }
+    .modal h3 { margin-top:0; }
+
+    /* small screens */
+    @media (max-width:900px){
+      .grid-2 { grid-template-columns: 1fr; }
+      .calendar { gap:8px; }
+      .day { min-height:64px; padding:6px; }
+      .panel { margin-top:10px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Autonomous Personal Calendar</h1>
+      <div style="margin-left:auto;color:var(--muted);font-size:13px" id="status">Checking server…</div>
+    </header>
+
+    <!-- Add event (top) -->
+    <div class="top panel">
+      <input id="title" class="grow" placeholder="Event title (required)" required />
+      <input id="date" type="date" />
+      <input id="time" type="time" />
+      <select id="category" style="width:140px">
+        <option value="">Category</option>
+        <option value="work">Work</option>
+        <option value="personal">Personal</option>
+        <option value="study">Study</option>
+      </select>
+      <button id="addBtn">Add Event</button>
+      <button id="clearAll" class="secondary" style="margin-left:6px">Clear local events</button>
+    </div>
+
+    <div class="calendar-header">
+      <div class="month-controls">
+        <button id="prevBtn">← Prev</button>
+        <button id="todayBtn">Today</button>
+        <button id="nextBtn">Next →</button>
+      </div>
+      <div class="month-label" id="monthLabel">Month</div>
+      <div style="color:var(--muted);font-size:13px">Click a day to view or add events</div>
+    </div>
+
+    <div class="weekday-row">
+      <div class="weekday">Sun</div><div class="weekday">Mon</div><div class="weekday">Tue</div>
+      <div class="weekday">Wed</div><div class="weekday">Thu</div><div class="weekday">Fri</div><div class="weekday">Sat</div>
+    </div>
+
+    <div class="grid-2">
+      <div>
+        <div class="calendar" id="calendar"></div>
+      </div>
+
+      <div>
+        <div class="panel">
+          <h3 id="dayTitle">All Events</h3>
+          <div style="margin-bottom:8px">
+            <input id="search" placeholder="Search events by title or category" style="width:100%; padding:8px; border-radius:8px; border:1px solid #e6ecf1" />
+          </div>
+          <div id="eventsList"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Edit modal (hidden) -->
+    <div id="modalRoot" style="display:none"></div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = "apc_events_v1";
+    let serverAvailable = false;
+
+    async function checkServer() {
+      try {
+        const res = await fetch("/api/events", { method: "GET" });
+        if (!res.ok) throw new Error("bad response");
+        const data = await res.json();
+        serverAvailable = true;
+        document.getElementById("status").textContent = "Server connected — using /api/events";
+        return data;
+      } catch (err) {
+        serverAvailable = false;
+        document.getElementById("status").textContent = "Offline mode — using localStorage";
+        return loadLocalEvents();
+      }
+    }
+
+    function loadLocalEvents() {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return [];
+      try { return JSON.parse(raw); } catch { return []; }
+    }
+    function saveLocalEvents(events) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(events));
+    }
+    function nextLocalId() {
+      const arr = loadLocalEvents();
+      const max = arr.reduce((m, e) => Math.max(m, Number(e.id||0)), 0);
+      return max + 1;
+    }
+
+    const api = {
+      async getAll() {
+        if (serverAvailable) {
+          try { const res = await fetch("/api/events"); if (!res.ok) throw new Error("server fail"); return await res.json(); } catch(e) { serverAvailable = false; return loadLocalEvents(); }
+        }
+        return loadLocalEvents();
+      },
+      async create(ev) {
+        if (serverAvailable) {
+          try {
+            const res = await fetch("/api/events", { method: "POST", headers: {'Content-Type':'application/json'}, body: JSON.stringify(ev) });
+            if (!res.ok) throw new Error("server create failed");
+            return await res.json();
+          } catch(e) { serverAvailable = false; }
+        }
+        // local fallback
+        const arr = loadLocalEvents();
+        const id = nextLocalId();
+        const newEv = {...ev, id};
+        arr.push(newEv);
+        saveLocalEvents(arr);
+        return newEv;
+      },
+      async update(id, ev) {
+        if (serverAvailable) {
+          try {
+            const res = await fetch(`/api/events/${id}`, { method: "PUT", headers: {'Content-Type':'application/json'}, body: JSON.stringify(ev) });
+            if (!res.ok) throw new Error("server update failed");
+            return await res.json();
+          } catch(e) { serverAvailable = false; }
+        }
+        // local fallback
+        const arr = loadLocalEvents();
+        const idx = arr.findIndex(x => String(x.id) === String(id));
+        if (idx !== -1) { arr[idx] = {...arr[idx], ...ev}; saveLocalEvents(arr); return arr[idx]; }
+        throw new Error("not found");
+      },
+      async remove(id) {
+        if (serverAvailable) {
+          try {
+            const res = await fetch(`/api/events/${id}`, { method: "DELETE" });
+            if (!res.ok) throw new Error("server delete failed");
+            return true;
+          } catch(e) { serverAvailable = false; }
+        }
+        const arr = loadLocalEvents();
+        const newArr = arr.filter(x => String(x.id) !== String(id));
+        saveLocalEvents(newArr);
+        return true;
+      }
+    };
+    let allEvents = []; // loaded events
+    let currentDate = new Date(); // month being shown
+    let selectedDay = null; // 'YYYY-MM-DD' string or null
+
+    function isoDate(d) {
+      // accepts Date or 'YYYY-MM-DD'
+      if (d instanceof Date) {
+        return d.toISOString().slice(0,10);
+      }
+      return d;
+    }
+
+    function formatDayLabel(iso) {
+      if (!iso) return "All Events";
+      const d = new Date(iso + "T00:00:00");
+      return d.toLocaleDateString(undefined, { weekday: 'long', year:'numeric', month:'short', day:'numeric' });
+    }
+
+    function pad(n){ return String(n).padStart(2,'0'); }
+
+    function getEventsForDate(dateStr) {
+      return allEvents.filter(e => e.date === dateStr).sort((a,b)=> (a.time||"") > (b.time||"") ? 1 : -1);
+    }
+
+    function renderCalendar() {
+      const calendar = document.getElementById("calendar");
+      const monthLabel = document.getElementById("monthLabel");
+      const year = currentDate.getFullYear();
+      const month = currentDate.getMonth();
+      monthLabel.textContent = `${currentDate.toLocaleString(undefined,{ month:'long' })} ${year}`;
+
+      // first weekday of month
+      const firstDay = new Date(year, month, 1);
+      const lastDay = new Date(year, month+1, 0);
+      calendar.innerHTML = "";
+
+      // blank cells for days before firstDay
+      const blanks = firstDay.getDay();
+      for (let i=0;i<blanks;i++){
+        const empty = document.createElement("div");
+        empty.className = "day empty";
+        calendar.appendChild(empty);
+      }
+
+      // create day cells
+      const todayStr = isoDate(new Date());
+      for (let d=1; d<=lastDay.getDate(); d++){
+        const dateStr = `${year}-${pad(month+1)}-${pad(d)}`;
+        const cell = document.createElement("div");
+        cell.className = "day";
+        if (dateStr === todayStr) cell.classList.add("today");
+
+        // Date number
+        const num = document.createElement("div");
+        num.className = "date-num";
+        num.textContent = d;
+        cell.appendChild(num);
+
+        // events preview (up to 3)
+        const evs = getEventsForDate(dateStr);
+        if (evs.length > 0) {
+          const preview = document.createElement("div");
+          preview.className = "events-preview";
+          evs.slice(0,3).forEach(ev=>{
+            const p = document.createElement("div");
+            p.className = "ev-preview";
+            p.textContent = (ev.time ? ev.time + " • " : "") + ev.title;
+            preview.appendChild(p);
+          });
+          cell.appendChild(preview);
+          const dot = document.createElement("div");
+          dot.className = "ev-dot";
+          cell.appendChild(dot);
+        }
+
+        // click selects day
+        cell.style.cursor = "pointer";
+        cell.addEventListener("click", () => {
+          selectedDay = dateStr;
+          document.getElementById("dayTitle").textContent = formatDayLabel(dateStr);
+          document.getElementById("date").value = dateStr; // prefill date input
+          renderEventList();
+        });
+
+        calendar.appendChild(cell);
+      }
+    }
+
+    function renderEventList(filterText='') {
+      const container = document.getElementById("eventsList");
+      container.innerHTML = "";
+      const title = document.getElementById("dayTitle");
+      title.textContent = selectedDay ? formatDayLabel(selectedDay) : "All Events";
+
+      let list = allEvents.slice();
+      if (selectedDay) {
+        list = list.filter(e => e.date === selectedDay);
+      }
+      if (filterText) {
+        const q = filterText.toLowerCase();
+        list = list.filter(e => (e.title||'').toLowerCase().includes(q) || (e.category||'').toLowerCase().includes(q) || (e.description||'').toLowerCase().includes(q));
+      }
+      if (list.length === 0) {
+        const empty = document.createElement("div");
+        empty.style.color = 'var(--muted)';
+        empty.textContent = "No events.";
+        container.appendChild(empty);
+        return;
+      }
+
+      // sort by date/time
+      list.sort((a,b)=>{
+        if (a.date === b.date) return (a.time||'') > (b.time||'') ? 1 : -1;
+        return a.date > b.date ? 1 : -1;
+      });
+
+      list.forEach(ev=>{
+        const item = document.createElement("div"); item.className = "event-item";
+        const left = document.createElement("div");
+        const h = document.createElement("div");
+        h.style.fontWeight = 600;
+        h.textContent = ev.title;
+        const meta = document.createElement("div");
+        meta.className = "meta";
+        meta.textContent = `${ev.date}${ev.time ? " • " + ev.time : ""}${ev.category ? " • " + ev.category : ""}`;
+        left.appendChild(h); left.appendChild(meta);
+
+        const actions = document.createElement("div");
+        actions.className = "actions";
+        const editBtn = document.createElement("button");
+        editBtn.textContent = "Edit";
+        editBtn.addEventListener("click", ()=> openEditModal(ev));
+        const delBtn = document.createElement("button");
+        delBtn.textContent = "Delete";
+        delBtn.addEventListener("click", async ()=>{
+          if (!confirm("Delete this event?")) return;
+          await api.remove(ev.id);
+          await loadAndRender();
+        });
+        actions.appendChild(editBtn); actions.appendChild(delBtn);
+
+        item.appendChild(left); item.appendChild(actions);
+        container.appendChild(item);
+
+        // show description if exists
+        if (ev.description) {
+          const desc = document.createElement("div");
+          desc.style.color = "var(--muted)";
+          desc.style.fontSize = "13px";
+          desc.style.marginTop = "6px";
+          desc.textContent = ev.description;
+          item.appendChild(desc);
+        }
+      });
+    }
+
+    async function handleAddClick() {
+      const title = document.getElementById("title").value.trim();
+      const date = document.getElementById("date").value;
+      const time = document.getElementById("time").value;
+      const category = document.getElementById("category").value;
+      const description = document.getElementById("desc") ? document.getElementById("desc").value : "";
+
+      if (!title) return alert("Please enter an event title.");
+      if (!date) return alert("Please pick a date.");
+
+      const newEv = { title, date, time: time || "", category: category || "", description: description || "" };
+
+      // conflict detection: same date & same time
+      if (time) {
+        const conflict = allEvents.find(e => e.date === date && e.time === time);
+        if (conflict) {
+          const proceed = confirm(`Conflict detected with "${conflict.title}" at the same date & time. Add anyway?`);
+          if (!proceed) return;
+        }
+      } else {
+        // same-day no-time warning
+        const conflictDay = allEvents.find(e => e.date === date && !e.time);
+        if (conflictDay) {
+          const proceed = confirm(`You already have an all-day event "${conflictDay.title}" on this date. Add anyway?`);
+          if (!proceed) return;
+        }
+      }
+
+      await api.create(newEv);
+      // clear small inputs
+      document.getElementById("title").value = "";
+      document.getElementById("time").value = "";
+      document.getElementById("category").value = "";
+      // leave date if you clicked a day; else keep unchanged
+      await loadAndRender();
+    }
+
+    function openEditModal(ev) {
+      const root = document.getElementById("modalRoot");
+      root.style.display = "block";
+      root.innerHTML = `
+        <div class="modal-backdrop">
+          <div class="modal">
+            <h3>Edit event</h3>
+            <div style="display:flex;flex-direction:column;gap:8px">
+              <input id="m_title" value="${escapeHtml(ev.title)}" />
+              <input id="m_date" type="date" value="${ev.date}" />
+              <input id="m_time" type="time" value="${ev.time||''}" />
+              <select id="m_category">
+                <option value="">Category</option>
+                <option value="work">Work</option>
+                <option value="personal">Personal</option>
+                <option value="study">Study</option>
+              </select>
+              <textarea id="m_desc" rows="3" style="padding:8px;border-radius:6px;border:1px solid #e6ecf1">${escapeHtml(ev.description||'')}</textarea>
+              <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px">
+                <button id="m_cancel">Cancel</button>
+                <button id="m_save" style="background:var(--accent);color:white;border:none;padding:8px 12px;border-radius:6px">Save</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+      // set category option
+      document.getElementById("m_category").value = ev.category || "";
+
+      document.getElementById("m_cancel").addEventListener("click", ()=> { root.style.display='none'; root.innerHTML=''; });
+      document.getElementById("m_save").addEventListener("click", async ()=>{
+        const updated = {
+          title: document.getElementById("m_title").value.trim(),
+          date: document.getElementById("m_date").value,
+          time: document.getElementById("m_time").value,
+          category: document.getElementById("m_category").value,
+          description: document.getElementById("m_desc").value
+        };
+        if (!updated.title) return alert("Title required");
+        // conflict detection when changing time/date
+        if (updated.time) {
+          const conflict = allEvents.find(x => String(x.id) !== String(ev.id) && x.date === updated.date && x.time === updated.time);
+          if (conflict) {
+            const ok = confirm(`Conflict with "${conflict.title}" at the same date & time. Save anyway?`);
+            if (!ok) return;
+          }
+        }
+        await api.update(ev.id, updated);
+        root.style.display='none'; root.innerHTML='';
+        await loadAndRender();
+      });
+    }
+
+    function escapeHtml(s) {
+      if (!s) return '';
+      return s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
+    }
+    async function loadAndRender() {
+      allEvents = await api.getAll();
+      allEvents = (allEvents || []).map(e => ({
+        id: e.id,
+        title: e.title || '',
+        date: String(e.date).slice(0,10),
+        time: e.time || '',
+        category: e.category || '',
+        description: e.description || ''
+      }));
+      if (!serverAvailable) saveLocalEvents(allEvents);
+      renderCalendar();
+      renderEventList(document.getElementById("search").value || '');
+    }
+    document.getElementById("prevBtn").addEventListener("click", () => { currentDate.setMonth(currentDate.getMonth()-1); renderCalendar(); });
+    document.getElementById("nextBtn").addEventListener("click", () => { currentDate.setMonth(currentDate.getMonth()+1); renderCalendar(); });
+    document.getElementById("todayBtn").addEventListener("click", () => { currentDate = new Date(); renderCalendar(); selectedDay = null; document.getElementById("date").value = ""; renderEventList(); });
+
+    document.getElementById("addBtn").addEventListener("click", handleAddClick);
+    document.getElementById("search").addEventListener("input", (e) => renderEventList(e.target.value));
+    document.getElementById("clearAll").addEventListener("click", () => {
+      if (!confirm("Clear all local events? This only clears localStorage events (server not affected).")) return;
+      localStorage.removeItem(STORAGE_KEY);
+      loadAndRender();
+    });
+    (async function init(){
+      const serverData = await checkServer();
+      if (serverAvailable && Array.isArray(serverData)) {
+        allEvents = serverData.map(e => ({ id:e.id, title:e.title||'', date:String(e.date).slice(0,10), time:e.time||'', category:e.category||'', description:e.description||'' }));
+      } else {
+        allEvents = loadLocalEvents();
+      }
+      document.getElementById("date").value = isoDate(new Date());
+      renderCalendar();
+      renderEventList();
+      setInterval(async ()=> { try { await fetch("/api/events",{method:'HEAD'}); serverAvailable = true; document.getElementById("status").textContent = "Server connected — using /api/events"; } catch(e){ /*silent*/ } }, 30000);
+    })();
+  </script>
+</body>
+</html>
